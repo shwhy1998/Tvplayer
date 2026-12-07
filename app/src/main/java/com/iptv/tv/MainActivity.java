@@ -56,7 +56,8 @@ public final class MainActivity extends Activity {
     private Playlist.Line playingLine;
     private String activeSource;
     private CatalogueRepository catalogue;
-    private long lastListRefresh, lastGuideRefresh, tuneStarted;
+    private long lastRefreshFinished, tuneStarted;
+    private boolean refreshFailed;
     private final Runnable refreshClock = this::checkRefresh;
     private int toolIndex;
     private final List<LinearLayout> toolItems = new ArrayList<>();
@@ -348,18 +349,17 @@ public final class MainActivity extends Activity {
         String source = activeSource;
         Playlist existing = playlist;
         if (existing == null) status.setText("正在读取直播源…");
-        long now = SystemClock.elapsedRealtime();
-        if (refreshList || existing == null) lastListRefresh = now;
-        if (refreshGuide || existing == null) lastGuideRefresh = now;
         catalogue.refresh(source, existing, refreshList, refreshGuide, readCache, new CatalogueRepository.Listener() {
             @Override public void onCatalogue(Playlist loaded) {
                 publishCatalogue(id, loaded);
             }
 
-            @Override public void onComplete(String result) {
+            @Override public void onComplete(String result, boolean failed) {
                 handler.post(() -> {
                     if (isDestroyed() || id != request) return;
                     loading = false;
+                    lastRefreshFinished = SystemClock.elapsedRealtime();
+                    refreshFailed = failed;
                     if (playlist == null) status.setText("无法读取直播源，按左键管理直播源");
                     if (reportRefresh) {
                         if (!refreshList || !refreshGuide) refresh(true, true, false);
@@ -420,8 +420,9 @@ public final class MainActivity extends Activity {
     private void checkRefresh() {
         long now = SystemClock.elapsedRealtime();
         int hours = prefs.getInt("refresh_interval", 0);
-        long last = Math.min(lastListRefresh, lastGuideRefresh);
-        if (CatalogueRepository.refreshDue(hours, last, now)) refresh(true, true, false);
+        if (CatalogueRepository.refreshDue(hours, lastRefreshFinished, refreshFailed, now)) {
+            refresh(true, true, false);
+        }
         handler.postDelayed(refreshClock, 60_000);
     }
 
@@ -452,7 +453,8 @@ public final class MainActivity extends Activity {
         request++;
         loading = false;
         reportRefresh = false;
-        lastListRefresh = lastGuideRefresh = 0;
+        lastRefreshFinished = 0;
+        refreshFailed = false;
         closeDrawer();
         hideInfo.run();
         playlist = null;

@@ -4,28 +4,37 @@ import java.io.IOException;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 final class CatalogueRepository {
     interface Listener {
         void onCatalogue(Playlist catalogue);
-        void onComplete(String result);
+        void onComplete(String result, boolean failed);
     }
 
     private final CatalogueCache cache;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService worker = Executors.newCachedThreadPool();
+    private final AtomicBoolean cacheClearPending = new AtomicBoolean();
+    private Future<?> active;
+    private volatile long generation;
 
     CatalogueRepository(CatalogueCache cache) {
         this.cache = cache;
     }
 
-    static boolean refreshDue(int hours, long previous, long now) {
-        return hours > 0 && (previous == 0 || now - previous >= hours * 3_600_000L);
+    static boolean refreshDue(int hours, long previous, boolean failed, long now) {
+        long delay = failed ? 60_000L : hours * 3_600_000L;
+        return hours > 0 && (previous == 0 || now - previous >= delay);
     }
 
-    void refresh(String source, Playlist current, boolean fetchList, boolean fetchGuide,
+    synchronized void refresh(String source, Playlist current, boolean fetchList, boolean fetchGuide,
                  boolean readCache, Listener listener) {
-        worker.execute(() -> {
-            Playlist latest = readCache ? cache.read(source) : current;
+        cancel();
+        long request = generation;
+        active = worker.submit(() -> {
+            Playlist latest = readCache ? readCache(request, source) : current;
+            if (Thread.currentThread().isInterrupted()) return;
             if (readCache && latest != null) listener.onCatalogue(latest);
             boolean changed = false;
             boolean updateGuide = fetchGuide;
@@ -33,6 +42,7 @@ final class CatalogueRepository {
             if (fetchList || latest == null) {
                 try {
                     Playlist fresh = Playlist.load(source);
+                    if (Thread.currentThread().isInterrupted()) return;
                     boolean guideChanged = latest == null || !Objects.equals(latest.guideUrl, fresh.guideUrl);
                     if (!guideChanged) fresh.guide.putAll(latest.guide);
                     latest = fresh;
@@ -40,6 +50,7 @@ final class CatalogueRepository {
                     updateGuide |= guideChanged;
                     listener.onCatalogue(latest);
                 } catch (IOException failure) {
+                    if (Thread.currentThread().isInterrupted()) return;
                     listFailed = true;
                     android.util.Log.w("IptvCatalogue", "Playlist refresh failed", failure);
                 }
@@ -47,25 +58,28 @@ final class CatalogueRepository {
             boolean hasGuide = latest != null && latest.guideUrl != null;
             boolean guideFailed = false;
             if (latest != null) {
-                if (updateGuide && hasGuide) guideFailed = !publishGuide(source, latest, listener);
-                else if (changed) cache.write(source, latest);
+                if (updateGuide && hasGuide) guideFailed = !publishGuide(request, source, latest, listener);
+                else if (changed) writeCache(request, source, latest);
             }
-            listener.onComplete(result(listFailed, hasGuide, guideFailed));
+            if (!Thread.currentThread().isInterrupted()) {
+                listener.onComplete(result(listFailed, hasGuide, guideFailed), listFailed || guideFailed);
+            }
         });
     }
 
-    private boolean publishGuide(String source, Playlist base, Listener listener) {
+    private boolean publishGuide(long request, String source, Playlist base, Listener listener) {
         try {
             Playlist updated = new Playlist();
             updated.channels.addAll(base.channels);
             updated.guideUrl = base.guideUrl;
             updated.guide.putAll(base.loadGuide());
-            cache.write(source, updated);
+            if (!writeCache(request, source, updated)) return false;
             listener.onCatalogue(updated);
             return true;
         } catch (Exception failure) {
+            if (Thread.currentThread().isInterrupted()) return false;
             android.util.Log.w("IptvCatalogue", "EPG refresh failed", failure);
-            cache.write(source, base);
+            writeCache(request, source, base);
             return false;
         }
     }
@@ -76,11 +90,43 @@ final class CatalogueRepository {
         return hasGuide ? "刷新完成：直播源和 EPG 已更新" : "直播源刷新完成，未配置 EPG";
     }
 
-    void clearCache() {
-        worker.execute(cache::clear);
+    private Playlist readCache(long request, String source) {
+        synchronized (cache) {
+            clearPendingCache();
+            return request == generation ? cache.read(source) : null;
+        }
     }
 
-    void close() {
+    private boolean writeCache(long request, String source, Playlist playlist) {
+        synchronized (cache) {
+            clearPendingCache();
+            if (request != generation) return false;
+            cache.write(source, playlist);
+            return true;
+        }
+    }
+
+    private void clearPendingCache() {
+        if (cacheClearPending.getAndSet(false)) cache.clear();
+    }
+
+    private void cancel() {
+        generation++;
+        if (active != null) active.cancel(true);
+    }
+
+    synchronized void clearCache() {
+        cancel();
+        cacheClearPending.set(true);
+        worker.execute(() -> {
+            synchronized (cache) {
+                clearPendingCache();
+            }
+        });
+    }
+
+    synchronized void close() {
+        cancel();
         worker.shutdownNow();
     }
 }

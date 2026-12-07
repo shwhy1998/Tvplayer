@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -41,6 +42,12 @@ public final class HttpStreamsTest {
                 try (InputStream stream = HttpStreams.open(new URL(base, path), 1500, 1500, null)) {
                     assertArrayEquals(plain, stream.readAllBytes());
                 }
+            }
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(InterruptedIOException.class, () -> HttpStreams.open(base, 1500, 1500, null));
+            } finally {
+                Thread.interrupted();
             }
             try {
                 HttpStreams.open(new URL(base, "/missing"), 1500, 1500, null);
