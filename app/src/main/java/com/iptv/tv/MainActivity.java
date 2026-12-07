@@ -36,6 +36,10 @@ public final class MainActivity extends Activity {
     private static final int SHEET = 0xf2111b29;
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final int ROW_COUNT = 7;
+    private static final int MENU_WIDTH = 320;
+    private static final int MENU_INSET = 24;
+    private static final int MENU_ROW_HEIGHT = 46;
+    private static final int MENU_ROWS = 4;
     private static final boolean MI_TV_4 = "xmen".equals(Build.DEVICE) && "amlogic".equals(Build.HARDWARE);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LogoLoader logoLoader;
@@ -475,14 +479,14 @@ public final class MainActivity extends Activity {
     private void settings() {
         boolean launch = prefs.getBoolean("refresh_on_launch", true);
         int hours = prefs.getInt("refresh_interval", 0);
-        choose(null, new CharSequence[]{"直播源",
+        choose(new CharSequence[]{"直播源",
             switchLabel(hours == 0 ? "定时刷新" : "定时刷新   每 " + hours + " 小时", hours > 0),
-            switchLabel("启动刷新", launch), "立即刷新"}, -1, (dialog, index) -> {
+            switchLabel("启动刷新", launch), "立即刷新"}, -1, MENU_ROWS, (dialog, index) -> {
             switch (index) {
                 case 0: manageSources(); break;
                 case 1: chooseInterval(); break;
                 case 2:
-                    choose(null, new CharSequence[]{switchLabel("", true), switchLabel("", false)}, launch ? 0 : 1,
+                    choose(new CharSequence[]{switchLabel("", true), switchLabel("", false)}, launch ? 0 : 1,
                         (choice, value) -> {
                             prefs.edit().putBoolean("refresh_on_launch", value == 0).apply();
                             settings();
@@ -521,7 +525,7 @@ public final class MainActivity extends Activity {
             labels[i] = hours == 0 ? switchLabel("", false) : switchLabel("每 " + hours + " 小时", true);
             if (hours == prefs.getInt("refresh_interval", 0)) selected = i;
         }
-        choose(null, labels, selected, (dialog, index) -> {
+        choose(labels, selected, (dialog, index) -> {
             prefs.edit().putInt("refresh_interval", REFRESH_HOURS[index]).apply();
             settings();
         });
@@ -533,19 +537,19 @@ public final class MainActivity extends Activity {
         labels[0] = "添加直播源";
         for (int i = 0; i < sources.size(); i++) labels[i + 1] = sources.get(i);
         int active = sources.indexOf(activeSource);
-        choose(null, labels, active < 0 ? -1 : active + 1, (dialog, index) -> {
+        choose(labels, active < 0 ? -1 : active + 1, (dialog, index) -> {
             if (index == 0) {
                 editSource(null);
                 return;
             }
             String source = sources.get(index - 1);
-            choose(null, new String[]{"使用此源", "查看地址", "编辑地址", "删除此源"}, -1, (actions, action) -> {
+            choose(new String[]{"使用此源", "查看地址", "编辑地址", "删除此源"}, -1, (actions, action) -> {
                 switch (action) {
                     case 0: activateSource(source); break;
                     case 1: showSheetMessage(null, source); break;
                     case 2: editSource(source); break;
                     case 3:
-                        choose(null, new String[]{"确认删除直播源"}, -1, (confirm, ignored) -> {
+                        choose(new String[]{"确认删除直播源"}, -1, (confirm, ignored) -> {
                             sources.remove(source);
                             saveSources(sources);
                             if (source.equals(activeSource)) activateSource(sources.isEmpty() ? "" : sources.get(0));
@@ -726,8 +730,9 @@ public final class MainActivity extends Activity {
         tools.setPadding(dp(5), dp(5), dp(5), dp(5));
         tools.setBackground(panel(0xe8111b29, DIVIDER, 8));
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
-            dp(264), dp(58), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        position.bottomMargin = dp(24);
+            menuWidth(), dp(58), Gravity.BOTTOM | Gravity.RIGHT);
+        position.rightMargin = dp(MENU_INSET);
+        position.bottomMargin = dp(MENU_INSET);
         root.addView(tools, position);
         addTool("线路", R.drawable.ic_playback_routes);
         addTool("设置", R.drawable.ic_playback_settings);
@@ -785,18 +790,34 @@ public final class MainActivity extends Activity {
     }
 
     private void showSheet(Dialog dialog, LinearLayout body) {
+        showDialog(dialog, body, Gravity.BOTTOM | Gravity.RIGHT,
+            menuWidth(), MENU_INSET, 102, 0);
+    }
+
+    private int menuWidth() {
+        return Math.min(dp(MENU_WIDTH), getResources().getDisplayMetrics().widthPixels - 2 * dp(MENU_INSET));
+    }
+
+    private void showDialog(Dialog dialog, LinearLayout body, int gravity, int width,
+                            int rightInset, int bottomInset, float dim) {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(body);
         Window window = dialog.getWindow();
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        if (dim > 0) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(dim);
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        }
+        window.setGravity(gravity);
         WindowManager.LayoutParams position = window.getAttributes();
-        position.y = dp(102);
+        position.x = dp(rightInset);
+        position.y = dp(bottomInset);
         window.setAttributes(position);
         window.getDecorView().setSystemUiVisibility(root.getSystemUiVisibility() | 5894);
         dialog.show();
-        window.setLayout(Math.min(dp(460), root.getResources().getDisplayMetrics().widthPixels - dp(40)), -2);
+        window.setLayout(width, -2);
     }
 
     private TextView addSheetAction(LinearLayout body, String label, Runnable action) {
@@ -811,14 +832,18 @@ public final class MainActivity extends Activity {
         return button;
     }
 
-    private void choose(String title, CharSequence[] labels, int selected, DialogInterface.OnClickListener action) {
+    private void choose(CharSequence[] labels, int selected, DialogInterface.OnClickListener action) {
+        choose(labels, selected, Math.min(labels.length, 5), action);
+    }
+
+    private void choose(CharSequence[] labels, int selected, int visibleRows, DialogInterface.OnClickListener action) {
         Dialog dialog = new Dialog(this);
-        LinearLayout body = sheetBody(title);
+        LinearLayout body = sheetBody(null);
         ScrollView scroll = new ScrollView(this);
         scroll.setFocusable(false);
         LinearLayout rows = column();
         scroll.addView(rows);
-        body.addView(scroll, new LinearLayout.LayoutParams(-1, dp(Math.min(labels.length, 5) * 46)));
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, visibleRows * dp(MENU_ROW_HEIGHT)));
         View initial = null;
         for (int i = 0; i < labels.length; i++) {
             int index = i;
@@ -836,12 +861,8 @@ public final class MainActivity extends Activity {
                 dialog.dismiss();
                 action.onClick(dialog, index);
             });
-            rows.addView(row, new LinearLayout.LayoutParams(-1, dp(46)));
+            rows.addView(row, new LinearLayout.LayoutParams(-1, dp(MENU_ROW_HEIGHT)));
             if (initial == null || i == selected) initial = row;
-        }
-        if (title != null) {
-            addDivider(body);
-            addSheetAction(body, "取消", dialog::dismiss);
         }
         showSheet(dialog, body);
         if (initial != null) initial.requestFocus();
@@ -850,6 +871,7 @@ public final class MainActivity extends Activity {
     private void showSheetMessage(String heading, String message) {
         Dialog dialog = new Dialog(this);
         LinearLayout body = sheetBody(heading);
+        if (heading != null) body.setMinimumHeight(2 * dp(10) + MENU_ROWS * dp(MENU_ROW_HEIGHT));
         TextView text = programmeText(16, MUTED, 3);
         text.setText(message);
         text.setPadding(dp(10), dp(12), dp(10), dp(12));
@@ -857,6 +879,48 @@ public final class MainActivity extends Activity {
         TextView close = addSheetAction(body, "关闭", dialog::dismiss);
         showSheet(dialog, body);
         close.requestFocus();
+    }
+
+    private void confirmExit() {
+        Dialog dialog = new Dialog(this);
+        LinearLayout body = column();
+        body.setPadding(dp(20), dp(16), dp(20), dp(16));
+        body.setBackground(panel(0xff111b29, DIVIDER, 16));
+
+        TextView title = text("退出应用？", 23, INK);
+        title.setTypeface(MEDIUM);
+        title.setGravity(Gravity.CENTER);
+        body.addView(title, new LinearLayout.LayoutParams(-1, dp(48)));
+
+        LinearLayout actions = new LinearLayout(this);
+        LinearLayout.LayoutParams actionsPosition = new LinearLayout.LayoutParams(-1, dp(48));
+        actionsPosition.topMargin = dp(12);
+        body.addView(actions, actionsPosition);
+        TextView cancel = exitAction("取消", dialog::dismiss);
+        TextView exit = exitAction("退出", () -> {
+            dialog.dismiss();
+            finish();
+        });
+        LinearLayout.LayoutParams cancelPosition = new LinearLayout.LayoutParams(0, -1, 1);
+        cancelPosition.rightMargin = dp(12);
+        actions.addView(cancel, cancelPosition);
+        actions.addView(exit, new LinearLayout.LayoutParams(0, -1, 1));
+
+        showDialog(dialog, body, Gravity.CENTER, menuWidth(), 0, 0, .45f);
+        cancel.requestFocus();
+    }
+
+    private TextView exitAction(String label, Runnable action) {
+        TextView button = text(label, 18, INK);
+        button.setTypeface(MEDIUM);
+        button.setGravity(Gravity.CENTER);
+        StateListDrawable background = new StateListDrawable();
+        background.addState(new int[]{android.R.attr.state_focused}, focusFrame());
+        background.addState(new int[0], panel(0xff182536, DIVIDER, 8));
+        button.setBackground(background);
+        button.setFocusable(true);
+        button.setOnClickListener(view -> action.run());
+        return button;
     }
 
     private boolean handleTools(int key, KeyEvent event) {
@@ -900,7 +964,7 @@ public final class MainActivity extends Activity {
             String label = channel.lines.get(i).label;
             labels[i] = label.isEmpty() ? "高清" : label;
         }
-        choose(null, labels, channel.lines.indexOf(playingLine), (dialog, index) -> {
+        choose(labels, channel.lines.indexOf(playingLine), MENU_ROWS, (dialog, index) -> {
                 tools.setVisibility(View.GONE);
                 tune(channel, channel.lines.get(index));
         });
@@ -953,7 +1017,7 @@ public final class MainActivity extends Activity {
             case KeyEvent.KEYCODE_BACK:
                 if (drawerOpen) { closeDrawer(); return true; }
                 if (event.getRepeatCount() == 0) {
-                    choose("退出 Tvplayer？", new String[]{"退出"}, -1, (dialog, index) -> finish());
+                    confirmExit();
                 }
                 return true;
             default:

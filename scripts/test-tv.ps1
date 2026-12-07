@@ -216,8 +216,10 @@ Open-Tool "线路"
 Require-Text "已选"
 Send-Key @(4, 4)
 Send-Key @(4)
-Require-Text "退出 IPTV？"
-Select-Text "取消"
+$ui = Wait-Ui { param($tree) Find-Text $tree "退出应用？" } "exit confirmation"
+$cancel = Find-Text $ui "取消"
+if (!$cancel -or $cancel.GetAttribute("focused") -ne "true") { throw "Cancel is not focused" }
+Send-Key @(23)
 Send-Key @(20)
 Require-Text "正在播出"
 Start-Sleep -Seconds 6
